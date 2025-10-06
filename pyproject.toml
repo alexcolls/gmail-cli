@@ -1,0 +1,55 @@
+[tool.poetry]
+name = "gmail-cli"
+version = "0.1.0"
+package-mode = false
+description = "Easy-to-use Gmail CLI for creating and managing accounts and stats from your terminal"
+authors = ["Kali User <user@kali.local>"]
+readme = "README.md"
+
+[tool.poetry.dependencies]
+python = "^3.9"
+google-api-python-client = "^2.184.0"
+google-auth-httplib2 = "^0.2.0"
+google-auth-oauthlib = "^1.2.2"
+python-dotenv = "^1.1.1"
+selenium = "^4.36.0"
+webdriver-manager = "^4.0.2"
+
+[tool.poetry.group.dev.dependencies]
+pytest = "^8.4.2"
+pytest-cov = "^7.0.0"
+black = "^25.9.0"
+flake8 = "^7.3.0"
+mypy = "^1.18.2"
+
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.black]
+line-length = 100
+target-version = ['py39']
+exclude = '''
+/(
+    \.eggs
+  | \.git
+  | \.venv
+  | build
+  | dist
+)/
+'''
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = "-v --cov=src --cov-report=term-missing"
+
+[tool.mypy]
+python_version = "3.9"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = false
+exclude = ["tests", ".venv"]
