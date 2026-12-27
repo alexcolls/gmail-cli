@@ -6,7 +6,7 @@ cargo-dist-version = "0.34.0"
 ci = "github"
 installers = ["shell", "powershell", "homebrew"]
 tap = "alexcolls/homebrew-tap"
-publish-jobs = ["homebrew"]
+# The tap copies the formula from each release itself, so no token reaches across repositories.
 post-announce-jobs = ["./installers"]
 github-build-setup = "../shared-client.yml"
 targets = [
