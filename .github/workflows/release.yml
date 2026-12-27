@@ -127,12 +127,16 @@ jobs:
             curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
             echo "$HOME/.cargo/bin" >> $GITHUB_PATH
           fi
-      - name: "Add the shared Google client"
+      - name: "Add the shared Google clients"
         run: |
           echo "GMAIL_CLI_CLIENT_ID=$CLIENT_ID" >> "$GITHUB_ENV"
           echo "GMAIL_CLI_CLIENT_SECRET=$CLIENT_SECRET" >> "$GITHUB_ENV"
+          echo "GMAIL_CLI_AGENT_CLIENT_ID=$AGENT_CLIENT_ID" >> "$GITHUB_ENV"
+          echo "GMAIL_CLI_AGENT_CLIENT_SECRET=$AGENT_CLIENT_SECRET" >> "$GITHUB_ENV"
         shell: "bash"
         env:
+          "AGENT_CLIENT_ID": "${{ secrets.GMAIL_CLI_AGENT_CLIENT_ID }}"
+          "AGENT_CLIENT_SECRET": "${{ secrets.GMAIL_CLI_AGENT_CLIENT_SECRET }}"
           "CLIENT_ID": "${{ secrets.GMAIL_CLI_CLIENT_ID }}"
           "CLIENT_SECRET": "${{ secrets.GMAIL_CLI_CLIENT_SECRET }}"
       - name: Install dist
