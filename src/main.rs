@@ -6,6 +6,7 @@ mod imap;
 mod mail;
 mod mailbox;
 mod store;
+mod tui;
 
 use std::collections::HashSet;
 use std::io::{ErrorKind, IsTerminal, Read, Write, stderr, stdin, stdout};
@@ -36,7 +37,7 @@ const DIM: &str = "2";
 /// Said when the connection broke while a message was on its way.
 pub const UNCLEAR: &str = "the connection broke, so the message may or may not be sent. Look in Sent before you try again";
 
-/// Gmail in your terminal.
+/// Gmail in your terminal. Run it without a command to open the inbox.
 ///
 /// Unofficial, and not affiliated with Google.
 #[derive(Parser)]
@@ -442,8 +443,15 @@ fn run(cli: Cli) -> Result<()> {
     let store = Store::open()?;
     let wanted = cli.account.as_deref();
     let Some(command) = cli.command else {
-        Cli::command().print_help()?;
-        return Ok(());
+        if !stdout().is_terminal() || !stdin().is_terminal() {
+            Cli::command().print_help()?;
+            return Ok(());
+        }
+        if store.accounts()?.is_empty() {
+            say(BLUE, "Welcome! First, sign in to your Gmail account.\n");
+            login(&store, None, None, false, false)?;
+        }
+        return tui::run(&store, store.find(wanted)?);
     };
     // These need no mailbox.
     let command = match command {
