@@ -19,6 +19,8 @@ Rewritten in Rust, as one program called `gmail`. Nothing carries over from 0.1.
 - Restore, spam, stars, and permanent deletion if you allow it
 - Changes to many messages at once, by search
 - Filters, vacation reply and signature
+- `gmail mcp`, which lets AI agents use Gmail through Google's own Gmail MCP server, with your approval
+  before anything is sent
 - Installers for Linux, macOS and Windows, and packages on Homebrew and crates.io
 
 ### Changed

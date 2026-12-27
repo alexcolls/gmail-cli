@@ -102,8 +102,26 @@ gmail vacation on --message "Back on Monday" --until 2027-01-31
 - A message is never sent twice. If the connection breaks at the wrong moment, the command fails and
   tells you to look in Sent.
 
-This program is for people and ordinary scripts. Google has separate rules for AI agents that use
-Gmail, in force from 1 February 2027, and asks them to use its own tools.
+### For AI agents
+
+Google asks AI agents to reach Gmail only through
+[its own MCP server](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server),
+with a sign-in of their own, from 1 February 2027. `gmail mcp` connects your agent to it:
+
+```sh
+gmail mcp login                       # once per account, in a terminal
+claude mcp add gmail -- gmail -a you@gmail.com mcp   # Claude Code; other agents run the same command
+```
+
+- Google's server does the work, so the agent gets Google's tools: search, read, drafts, labels, and
+  sending.
+- Sending, replying, forwarding and trashing ask you first, in your agent. An agent that cannot ask
+  gets no tools to send, and writes drafts instead.
+- `gmail mcp` keeps nothing, and passes each request to Google as it comes. `gmail logout` ends the
+  access of agents too.
+- `gmail mcp login` asks you to create a Google app for agents, as Google requires one apart from the
+  app of `gmail`. Release builds bring one, so they skip that step.
+- `-a` keeps the agent on that account, whichever one `gmail use` chose last.
 
 ### Permanent deletion
 
