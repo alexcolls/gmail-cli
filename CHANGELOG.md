@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-27
+
 Rewritten in Rust, as one program called `gmail`. Nothing carries over from 0.1.0: sign in again with
 `gmail login`, and delete the old `.env` file and `credentials/` folder.
 
@@ -90,5 +92,6 @@ Rewritten in Rust, as one program called `gmail`. Nothing carries over from 0.1.
 - flake8 ^7.3.0
 - mypy ^1.18.2
 
-[Unreleased]: https://github.com/alexcolls/gmail-cli/compare/b59e568...main
+[Unreleased]: https://github.com/alexcolls/gmail-cli/compare/v1.0.0...main
+[1.0.0]: https://github.com/alexcolls/gmail-cli/compare/b59e568...v1.0.0
 [0.1.0]: https://github.com/alexcolls/gmail-cli/tree/b59e568
