@@ -329,11 +329,31 @@ fn choose_method() -> Result<Method> {
 
 /// Opens a page for the user, and always shows where it is.
 fn open(link: &str, no_browser: bool) {
-    if no_browser || webbrowser::open(link).is_err() {
+    if no_browser || !start_browser(link) {
         println!("Open this page in a browser:\n\n  {link}\n");
     } else {
         println!("Opening your browser. If nothing happens, open this page:\n\n  {link}\n");
     }
+}
+
+fn start_browser(link: &str) -> bool {
+    // A browser that was not running yet starts as part of this terminal, and would close with it.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        use std::process::{Command, Stdio};
+        let started = Command::new("xdg-open")
+            .arg(link)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        if started.is_ok() {
+            return true;
+        }
+    }
+    webbrowser::open(link).is_ok()
 }
 
 /// Whether the browser would open on another computer than the one in front of the user.
