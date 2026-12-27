@@ -30,6 +30,8 @@ const SETTINGS: &str = "https://www.googleapis.com/auth/gmail.settings.basic";
 const FULL: &str = "https://mail.google.com/";
 
 const PERSONAL_PAGE: &str = "https://console.cloud.google.com/auth/overview/personal";
+/// The same, for an app that AI agents sign in with. It also turns on Google's MCP servers.
+const AGENT_PAGE: &str = "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp&clientType=desktop&isAgent=true";
 const APP_PASSWORDS_PAGE: &str = "https://myaccount.google.com/apppasswords";
 const CONNECTIONS_PAGE: &str = "https://myaccount.google.com/connections";
 
@@ -41,6 +43,16 @@ const PATIENCE: Duration = Duration::from_secs(10 * 60);
 fn shared_client() -> Option<Client> {
     let id = option_env!("GMAIL_CLI_CLIENT_ID").filter(|v| !v.is_empty())?;
     let secret = option_env!("GMAIL_CLI_CLIENT_SECRET").filter(|v| !v.is_empty())?;
+    Some(Client {
+        id: id.to_owned(),
+        secret: secret.to_owned(),
+    })
+}
+
+/// The app of this project for AI agents. Google wants agents to sign in with an app of their own.
+fn shared_agent_client() -> Option<Client> {
+    let id = option_env!("GMAIL_CLI_AGENT_CLIENT_ID").filter(|v| !v.is_empty())?;
+    let secret = option_env!("GMAIL_CLI_AGENT_CLIENT_SECRET").filter(|v| !v.is_empty())?;
     Some(Client {
         id: id.to_owned(),
         secret: secret.to_owned(),
@@ -116,8 +128,11 @@ impl Failure {
             Value::String(reason) => (clean_line(reason), text(&reply["error_description"])),
             _ => (text(&error["errors"][0]["reason"]), text(&error["message"])),
         };
-        let is_off = reason == "accessNotConfigured";
-        let link = (error["details"].as_array().into_iter().flatten())
+        let details = || error["details"].as_array().into_iter().flatten();
+        // The older APIs say it with a word of their own, and the newer ones in the details.
+        let is_off =
+            reason == "accessNotConfigured" || details().any(|d| d["reason"] == "SERVICE_DISABLED");
+        let link = details()
             .find_map(|d| d["metadata"]["activationUrl"].as_str())
             .or_else(|| error["errors"][0]["extendedHelp"].as_str())
             .filter(|link| link.starts_with("https://console."));
@@ -188,6 +203,7 @@ pub fn random() -> Result<String> {
 }
 
 /// The lasting permission of one account.
+#[derive(Clone)]
 pub struct Grant {
     client: Client,
     refresh_token: String,
@@ -278,7 +294,8 @@ pub fn login(store: &Store, options: &Options) -> Result<Account> {
             with_google(store, options, method, client, None)?
         }
         Method::Personal => {
-            let (client, file) = personal_client(options)?;
+            let (client, file) =
+                personal_client(options.client_file.as_deref(), options.no_browser, false)?;
             with_google(store, options, method, client, file.as_deref())?
         }
     };
@@ -363,24 +380,48 @@ fn is_remote() -> bool {
 }
 
 /// The user's own app, and the file it came from.
-fn personal_client(options: &Options) -> Result<(Client, Option<PathBuf>)> {
-    if let Some(file) = &options.client_file {
+fn personal_client(
+    client_file: Option<&Path>,
+    no_browser: bool,
+    for_agents: bool,
+) -> Result<(Client, Option<PathBuf>)> {
+    if let Some(file) = client_file {
         return Ok((read_client(file)?, None));
     }
+    let command = if for_agents {
+        "gmail mcp login"
+    } else {
+        "gmail login"
+    };
     ensure!(
         stdin().is_terminal(),
-        "name the file that Google gave you: gmail login --client-file <file>"
+        "name the file that Google gave you: {command} --client-file <file>"
     );
-    say(
-        BLUE,
-        "First, create your own Google app. It is free, and only you can use it.\n",
-    );
+    if for_agents {
+        say(
+            BLUE,
+            "First, create a Google app for AI agents. It is free, and only you can use it.\n",
+        );
+    } else {
+        say(
+            BLUE,
+            "First, create your own Google app. It is free, and only you can use it.\n",
+        );
+    }
     println!("  1. Sign in with the Gmail account you want to use here");
     println!("  2. Choose \"Desktop app\" as the application type");
+    if for_agents {
+        println!("     Keep \"Use this client for an AI-powered agent\" ticked");
+    }
     println!("  3. Accept the terms and click Continue");
     println!("  4. Click \"Download JSON\" before you close the window\n");
     let began = SystemTime::now();
-    open(PERSONAL_PAGE, options.no_browser || is_remote());
+    let page = if for_agents {
+        AGENT_PAGE
+    } else {
+        PERSONAL_PAGE
+    };
+    open(page, no_browser || is_remote());
     loop {
         let typed = ask("Press Enter when it is downloaded, or type where the file is: ")?;
         let file = if typed.is_empty() {
@@ -644,36 +685,110 @@ fn serve(mut stream: TcpStream, state: &str) -> std::io::Result<Option<Result<St
 fn whose(agent: &ureq::Agent, token: &str, no_browser: bool) -> Result<String> {
     let url = api_url()?.join("gmail/v1/users/me/profile")?;
     let look = || api::request(agent, token, &HttpMethod::GET, &url, None);
-    let mut profile = look();
+    let profile = when_on("the Gmail API", no_browser, look)?;
+    let email = profile["emailAddress"].as_str();
+    Ok(email
+        .context("Google did not say whose mailbox this is")?
+        .to_owned())
+}
+
+/// What `look` gives once `what` is turned on for the user's app, which they are asked to do.
+fn when_on<T>(what: &str, no_browser: bool, look: impl Fn() -> Result<T, Failure>) -> Result<T> {
+    let mut found = look();
     while let Err(Failure {
         activate: Some(link),
         ..
-    }) = &profile
+    }) = &found
     {
         ensure!(
             stdin().is_terminal(),
-            "the Gmail API is off for this app. Turn it on, then sign in again: {link}"
+            "{what} is off for this app. Turn it on, then sign in again: {link}"
         );
         say(
             BLUE,
-            "\nOne last step: turn on the Gmail API for your app. Click Enable.\n",
+            &format!("\nOne last step: turn on {what} for your app. Click Enable.\n"),
         );
         open(link, no_browser || is_remote());
         ask("Press Enter when it is on: ")?;
         println!("Checking. Google can take a minute or two to notice...");
         for _ in 0..12 {
-            profile = look();
-            if !matches!(&profile, Err(e) if e.activate.is_some()) {
+            found = look();
+            if !matches!(&found, Err(e) if e.activate.is_some()) {
                 break;
             }
             thread::sleep(Duration::from_secs(5));
         }
     }
-    let profile = profile?;
-    let email = profile["emailAddress"].as_str();
-    Ok(email
-        .context("Google did not say whose mailbox this is")?
-        .to_owned())
+    Ok(found?)
+}
+
+/// Signs AI agents in to an account, with an app of their own as Google asks.
+pub fn agent_login(
+    store: &Store,
+    account: &Account,
+    client_file: Option<&Path>,
+    no_browser: bool,
+) -> Result<()> {
+    let (client, downloaded) = match (shared_agent_client(), client_file) {
+        (Some(client), None) => (client, None),
+        _ => personal_client(client_file, no_browser, true)?,
+    };
+    let agent = agent();
+    say(
+        BLUE,
+        &format!(
+            "Sign in as {}, the account that agents will use.\n",
+            account.email
+        ),
+    );
+    let tokens = approve(&agent, &client, &[MODIFY, SETTINGS], no_browser)?;
+    let granted: Vec<&str> = tokens.scope.split(' ').collect();
+    ensure!(
+        [MODIFY, SETTINGS].iter().all(|s| granted.contains(s)),
+        "not all of the permissions were given. Sign in again and tick every box that Google shows"
+    );
+    let refresh_token = tokens
+        .refresh_token
+        .clone()
+        .context("Google gave no lasting permission. Try to sign in again")?;
+    let access = tokens.access();
+    let email = whose(&agent, &access.token, no_browser)?;
+    ensure!(
+        email.eq_ignore_ascii_case(&account.email),
+        "you signed in as {email}, but agents were to use {}. Sign in again with that account",
+        account.email
+    );
+    when_on("Google's Gmail MCP server", no_browser, || {
+        crate::mcp::check(&agent, &access.token)
+    })
+    .map_err(|e| {
+        e.context(
+            "Google's Gmail MCP server refused this app. In Google's console, check that \
+             \"Use this client for an AI-powered agent\" is ticked for it",
+        )
+    })?;
+    let secret = Secret::Oauth {
+        client,
+        refresh_token,
+    };
+    store.set_agent(account, &secret)?;
+    store.set_agent_access(account, &access);
+    say(GREEN, &format!("✓ AI agents can now use {}", account.email));
+    if let Some(file) = downloaded {
+        say(
+            BLUE,
+            &format!(
+                "You can delete this file now, it is saved: {}",
+                file.display()
+            ),
+        );
+    }
+    println!(
+        "\nAdd it to your agent as an MCP server that runs: gmail -a {email} mcp\n\
+         For Claude Code: claude mcp add gmail -- gmail -a {email} mcp",
+        email = account.email
+    );
+    Ok(())
 }
 
 fn with_app_password(store: &Store, options: &Options) -> Result<Account> {
@@ -760,7 +875,18 @@ pub fn logout(store: &Store, account: &Account) -> Result<()> {
         Ok(Secret::AppPassword(_)) => Err(anyhow!("only you can remove an app password")),
         Err(e) => Err(e),
     };
+    // The sign-in of AI agents ends with that of the account.
+    let agents = match store.agent(account) {
+        Ok(Some(Secret::Oauth { refresh_token, .. })) => Some(revoke(&refresh_token)),
+        _ => None,
+    };
     store.remove(email)?;
+    if let Some(Err(e)) = agents {
+        say(
+            YELLOW,
+            &format!("Google may still allow AI agents in: {e:#}\nEnd it here: {CONNECTIONS_PAGE}"),
+        );
+    }
     say(GREEN, &format!("✓ Signed out of {email} on this computer"));
     match (revoked, account.method) {
         (Ok(()), _) => println!("Google has ended the access of the app."),

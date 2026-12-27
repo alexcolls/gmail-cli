@@ -184,6 +184,12 @@ impl Store {
             }
         }
         remove(&self.secret_path(email)?)?;
+        let agents = agent_name(email);
+        self.forget_access(&agents);
+        if let Some(entry) = keyring_entry(&agents) {
+            let _ = entry.delete_credential();
+        }
+        remove(&self.secret_path(&agents)?)?;
         let mut list = self.load()?;
         list.accounts.retain(|a| a.email != email);
         if list.current.as_deref() == Some(email) {
@@ -234,6 +240,53 @@ impl Store {
         }
     }
 
+    /// The sign-in of AI agents to this account, which Google wants apart from the account's own.
+    pub fn agent(&self, account: &Account) -> Result<Option<Secret>> {
+        let json = self.get_named(&agent_name(&account.email))?;
+        json.map(|json| serde_json::from_slice(&json))
+            .transpose()
+            .with_context(|| {
+                format!("the sign-in of agents to {} is damaged, sign them in again with: gmail mcp login", account.email)
+            })
+    }
+
+    pub fn set_agent(&self, account: &Account, secret: &Secret) -> Result<()> {
+        let name = agent_name(&account.email);
+        self.forget_access(&name);
+        self.put_named(&name, &serde_json::to_vec(secret)?)
+    }
+
+    pub fn agent_access(&self, account: &Account) -> Option<Access> {
+        parse(
+            &self
+                .get_named(&access_name(&agent_name(&account.email)))
+                .ok()??,
+        )
+    }
+
+    /// Only saves a request later, so a failure is not worth stopping for.
+    pub fn set_agent_access(&self, account: &Account, access: &Access) {
+        if let Ok(json) = serde_json::to_vec(access) {
+            let _ = self.put_named(&access_name(&agent_name(&account.email)), &json);
+        }
+    }
+
+    /// From the keyring, or from the file where it goes without one.
+    fn get_named(&self, name: &str) -> Result<Option<Vec<u8>>> {
+        match keyring_entry(name).map(|entry| entry.get_secret()) {
+            Some(Ok(json)) => Ok(Some(json)),
+            _ => read_optional(&self.secret_path(name)?),
+        }
+    }
+
+    fn put_named(&self, name: &str, json: &[u8]) -> Result<()> {
+        if keyring_set(name, json) {
+            remove(&self.secret_path(name)?)
+        } else {
+            self.write_file(name, json)
+        }
+    }
+
     fn forget_access(&self, email: &str) {
         let name = access_name(email);
         if let Some(entry) = keyring_entry(&name) {
@@ -262,6 +315,10 @@ impl Store {
 }
 
 const LOGIN: &str = "sign in again with: gmail login";
+
+fn agent_name(email: &str) -> String {
+    format!("{email}#agent")
+}
 
 fn access_name(email: &str) -> String {
     format!("{email}#access")

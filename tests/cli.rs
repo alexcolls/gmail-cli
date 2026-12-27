@@ -94,6 +94,8 @@ struct Google {
     /// Answers to give in place of the real one, by the end of the path.
     broken: HashMap<&'static str, (u16, Value)>,
     settings: HashMap<String, Value>,
+    /// Whether the MCP server answers with a stream of events, rather than plain JSON.
+    stream: bool,
 }
 
 impl Google {
@@ -162,6 +164,9 @@ impl Google {
                 401,
                 json!({ "error": { "message": "Invalid Credentials" } }),
             );
+        }
+        if path.starts_with("/mcp/") {
+            return self.mcp(path, request);
         }
         let json: Value = serde_json::from_slice(body).unwrap_or_default();
         let gone = || (404, json!({ "error": { "message": "Not found" } }));
@@ -259,10 +264,74 @@ impl Google {
     }
 }
 
+impl Google {
+    /// Google's Gmail MCP server: /mcp/v1 with sending, which asks for approval, and /mcp/v1self
+    /// without.
+    fn mcp(&mut self, path: &str, request: &Request) -> (u16, Value) {
+        let json: Value = serde_json::from_slice(&request.body).unwrap();
+        let (headers, params) = (&request.headers, &json["params"]);
+        let meta = &params["_meta"];
+        assert_eq!(headers["mcp-protocol-version"], "2026-07-28");
+        assert_eq!(headers["mcp-method"], json["method"].as_str().unwrap());
+        assert_eq!(
+            meta["io.modelcontextprotocol/protocolVersion"],
+            "2026-07-28"
+        );
+        let can_ask = path == "/mcp/v1";
+        let id = json["id"].clone();
+        let done = |text: &str, failed: bool| {
+            json!({ "resultType": "complete", "isError": failed,
+                    "content": [{ "type": "text", "text": text }] })
+        };
+        let result = match (json["method"].as_str().unwrap(), params["name"].as_str()) {
+            ("tools/list", _) => {
+                let mut tools = vec!["search_threads", "create_draft"];
+                if can_ask {
+                    tools.push("send_message");
+                }
+                let tool =
+                    |name: &&str| json!({ "name": name, "inputSchema": { "type": "object" } });
+                json!({ "tools": tools.iter().map(tool).collect::<Vec<_>>() })
+            }
+            ("tools/call", Some(name)) => {
+                assert_eq!(headers["mcp-name"], name);
+                let asked = &params["inputResponses"]["approval_choice"];
+                match name {
+                    "send_message" if !can_ask => panic!("sent without a way to ask"),
+                    "send_message" if asked.is_null() => {
+                        let capabilities = &meta["io.modelcontextprotocol/clientCapabilities"];
+                        assert!(capabilities["elicitation"]["form"].is_object());
+                        json!({ "resultType": "input_required", "requestState": "state-1",
+                            "inputRequests": { "approval_choice": {
+                                "method": "elicitation/create",
+                                "params": { "mode": "form", "message": "Send to ana?",
+                                    "requestedSchema": { "type": "object" } } } } })
+                    }
+                    "send_message" => {
+                        assert_eq!(params["requestState"], "state-1");
+                        assert_ne!(id, json!(3), "a try with the same ID");
+                        if asked["content"]["approval_choice"] == "ALLOW_ONCE" {
+                            self.sent.push((vec![], "through MCP".to_owned()));
+                            done("Sent", false)
+                        } else {
+                            done("Action canceled.", true)
+                        }
+                    }
+                    name => done(&format!("did {name}"), false),
+                }
+            }
+            (method, _) => panic!("nobody expected {method}"),
+        };
+        (200, json!({ "jsonrpc": "2.0", "id": id, "result": result }))
+    }
+}
+
 struct Request {
     method: String,
     url: Url,
     token: String,
+    /// By lowercase name.
+    headers: HashMap<String, String>,
     body: Vec<u8>,
 }
 
@@ -276,7 +345,7 @@ fn read_request(stream: &TcpStream) -> Option<Request> {
         .unwrap()
         .join(words.next()?)
         .ok()?;
-    let (mut length, mut token) = (0, String::new());
+    let (mut length, mut token, mut headers) = (0, String::new(), HashMap::new());
     loop {
         let mut line = String::new();
         reader.read_line(&mut line).ok()?;
@@ -288,6 +357,7 @@ fn read_request(stream: &TcpStream) -> Option<Request> {
             "authorization" => value.trim_start_matches("Bearer ").clone_into(&mut token),
             _ => {}
         }
+        headers.insert(name.to_lowercase(), value.to_owned());
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body).ok()?;
@@ -295,6 +365,7 @@ fn read_request(stream: &TcpStream) -> Option<Request> {
         method,
         url,
         token,
+        headers,
         body,
     })
 }
@@ -319,7 +390,22 @@ fn serve_api(google: &Arc<Mutex<Google>>) -> String {
         let Some(request) = read_request(&stream) else {
             return;
         };
-        let (status, answer) = google.lock().unwrap().answer(&request);
+        let mut google = google.lock().unwrap();
+        let (status, answer) = google.answer(&request);
+        if google.stream && request.url.path().starts_with("/mcp/") {
+            let progress = json!({ "jsonrpc": "2.0", "method": "notifications/progress",
+                                   "params": { "progress": 1 } });
+            let events =
+                format!("event: message\r\ndata: {progress}\r\n\r\ndata: {answer}\r\n\r\n");
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 x\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{events}",
+                events.len()
+            );
+            return;
+        }
+        drop(google);
         let answer = answer.to_string();
         let _ = write!(
             stream,
@@ -497,7 +583,7 @@ fn serve_smtp(google: &Arc<Mutex<Google>>) -> String {
 struct User {
     dir: PathBuf,
     google: Arc<Mutex<Google>>,
-    servers: [(&'static str, String); 3],
+    servers: [(&'static str, String); 4],
 }
 
 impl Drop for User {
@@ -519,6 +605,7 @@ impl User {
                 ("GMAIL_TEST_API", serve_api(&google)),
                 ("GMAIL_TEST_IMAP", serve_imap(&google)),
                 ("GMAIL_TEST_SMTP", serve_smtp(&google)),
+                ("GMAIL_TEST_MCP", serve_api(&google)),
             ],
             google,
         }
@@ -593,16 +680,19 @@ impl User {
         let file = self.dir.join("client_secret_1.json");
         let client = json!({ "installed": { "client_id": "id", "client_secret": "secret" } });
         std::fs::write(&file, client.to_string()).unwrap();
-        self.login_with(&["--client-file", file.to_str().unwrap()], code)
+        let args = [
+            "login",
+            "--no-browser",
+            "--client-file",
+            file.to_str().unwrap(),
+        ];
+        self.sign_in(&args, code)
     }
 
     /// Signs in as with a browser on another computer: opens the link, and pastes the address it
     /// ends at.
-    fn login_with(&self, args: &[&str], code: &str) -> Output {
-        let mut child = self
-            .command(&[&["login", "--no-browser"], args].concat())
-            .spawn()
-            .unwrap();
+    fn sign_in(&self, args: &[&str], code: &str) -> Output {
+        let mut child = self.command(args).spawn().unwrap();
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
         let link = lines
             .find_map(|l| Url::parse(l.unwrap().trim()).ok())
@@ -666,7 +756,7 @@ fn signs_in_with_the_app_of_the_build() {
     let user = User::new();
     let args = ["--method", "google"];
     if option_env!("GMAIL_CLI_CLIENT_ID") == Some("id") {
-        let out = user.login_with(&args, "4/good");
+        let out = user.sign_in(&[&["login", "--no-browser"], &args[..]].concat(), "4/good");
         assert!(out.status.success(), "{}", errors(&out));
         assert_eq!(user.json(&["accounts"])[0]["method"], "google");
         assert_eq!(user.json(&["inbox"])[0]["id"], "1a");
@@ -944,4 +1034,127 @@ fn does_the_same_with_an_app_password() {
     let out = user.run_with(&["logout"], "");
     assert!(String::from_utf8_lossy(&out.stdout).contains("myaccount.google.com/apppasswords"));
     assert_eq!(user.json(&["accounts"]), json!([]));
+}
+
+/// An MCP client, such as an AI agent, that runs `gmail mcp`.
+struct Agent {
+    child: std::process::Child,
+    lines: std::io::Lines<BufReader<std::process::ChildStdout>>,
+}
+
+impl Agent {
+    fn start(user: &User, capabilities: Value) -> (Self, Value) {
+        let mut child = user.command(&["mcp"]).spawn().unwrap();
+        let lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let mut agent = Self { child, lines };
+        let hello = agent.ask(json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": { "protocolVersion": "2025-11-25", "capabilities": capabilities,
+                        "clientInfo": { "name": "test", "version": "1" } } }));
+        agent.say(json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+        (agent, hello["result"].clone())
+    }
+
+    fn say(&mut self, message: Value) {
+        let stdin = self.child.stdin.as_mut().unwrap();
+        writeln!(stdin, "{message}").unwrap();
+    }
+
+    fn read(&mut self) -> Value {
+        serde_json::from_str(&self.lines.next().expect("no answer").unwrap()).unwrap()
+    }
+
+    /// Sends a request, and gives what comes back that is not a notification.
+    fn ask(&mut self, message: Value) -> Value {
+        self.say(message);
+        loop {
+            let answer = self.read();
+            if answer.get("id").is_some() {
+                return answer;
+            }
+        }
+    }
+
+    fn tools(&mut self) -> Vec<String> {
+        let list = self.ask(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }));
+        let tools = list["result"]["tools"].as_array().unwrap().iter();
+        tools
+            .map(|t| t["name"].as_str().unwrap().to_owned())
+            .collect()
+    }
+
+    fn finish(mut self) {
+        drop(self.child.stdin.take());
+        assert!(self.child.wait().unwrap().success());
+    }
+}
+
+#[test]
+fn agents_use_gmail_through_google_mcp() {
+    let user = User::with_google();
+    assert!(user.fails(&["mcp"]).contains("gmail mcp login"));
+    let file = user.dir.join("client_secret_1.json");
+    let args = [
+        "mcp",
+        "login",
+        "--no-browser",
+        "--client-file",
+        file.to_str().unwrap(),
+    ];
+    let out = user.sign_in(&args, "4/good");
+    assert!(out.status.success(), "{}", errors(&out));
+
+    let (mut agent, hello) = Agent::start(&user, json!({ "elicitation": {} }));
+    assert_eq!(hello["protocolVersion"], "2025-11-25");
+    assert!(hello["instructions"].as_str().unwrap().contains(ME));
+    assert!(agent.tools().contains(&"send_message".to_owned()));
+
+    // Sending asks the person first, through the client.
+    let send = json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": { "name": "send_message", "arguments": { "to": "ana@example.com" } } });
+    let question = agent.ask(send.clone());
+    assert_eq!(question["method"], "elicitation/create", "{question}");
+    assert_eq!(question["params"]["message"], "Send to ana?");
+    let allow = |id: &Value, choice: &str| {
+        json!({ "jsonrpc": "2.0", "id": id,
+        "result": { "action": "accept", "content": { "approval_choice": choice } } })
+    };
+    let sent = agent.ask(allow(&question["id"], "ALLOW_ONCE"));
+    assert_eq!(
+        (
+            sent["id"].clone(),
+            sent["result"]["content"][0]["text"].clone()
+        ),
+        (json!(3), json!("Sent"))
+    );
+    let question = agent.ask(send);
+    let refused = agent.ask(allow(&question["id"], "DENY_ONCE"));
+    assert_eq!(refused["result"]["isError"], true);
+    assert_eq!(user.google().sent.len(), 1);
+
+    // Answers can also come as a stream, with notifications before them.
+    user.google().stream = true;
+    agent.say(json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+        "params": { "name": "search_threads", "arguments": { "query": "is:unread" } } }));
+    assert_eq!(agent.read()["method"], "notifications/progress");
+    assert_eq!(
+        agent.read()["result"]["content"][0]["text"],
+        "did search_threads"
+    );
+    agent.finish();
+
+    // A client that cannot ask gets Google's tools without sending.
+    let (mut agent, hello) = Agent::start(&user, json!({}));
+    assert!(
+        hello["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("Write drafts")
+    );
+    assert!(!agent.tools().contains(&"send_message".to_owned()));
+    agent.finish();
+
+    // Signing out ends the access of agents too.
+    user.ok(&["logout"]);
+    assert_eq!(user.google().count("POST /revoke"), 2);
+    assert!(user.fails(&["mcp"]).contains("gmail login"));
 }

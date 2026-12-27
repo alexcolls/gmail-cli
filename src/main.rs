@@ -5,6 +5,7 @@ mod auth;
 mod imap;
 mod mail;
 mod mailbox;
+mod mcp;
 mod store;
 mod tui;
 
@@ -210,6 +211,27 @@ enum Command {
     },
     /// Print a script that completes commands in your shell
     Completions { shell: Shell },
+    /// Let AI agents use this account, through Google's Gmail MCP server
+    ///
+    /// Agents run this as an MCP server on standard input and output. Sign them in first with:
+    /// gmail mcp login
+    Mcp {
+        #[command(subcommand)]
+        command: Option<McpCommand>,
+    },
+}
+
+#[derive(Subcommand)]
+enum McpCommand {
+    /// Sign AI agents in, with a Google app of their own as Google asks
+    Login {
+        /// The JSON file that Google gives for your app for agents
+        #[arg(long, value_name = "FILE")]
+        client_file: Option<PathBuf>,
+        /// Show links instead of opening them, for a computer without a browser
+        #[arg(long)]
+        no_browser: bool,
+    },
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -484,6 +506,16 @@ fn run(cli: Cli) -> Result<()> {
             clap_complete::generate(shell, &mut Cli::command(), "gmail", &mut script);
             return emit(&String::from_utf8(script)?);
         }
+        Command::Mcp { command } => {
+            let account = store.find(wanted)?;
+            return match command {
+                None => mcp::serve(&store, &account),
+                Some(McpCommand::Login {
+                    client_file,
+                    no_browser,
+                }) => auth::agent_login(&store, &account, client_file.as_deref(), no_browser),
+            };
+        }
         command => command,
     };
     let account = store.find(wanted)?;
@@ -619,7 +651,8 @@ impl App {
             | Command::Logout { .. }
             | Command::Accounts
             | Command::Use { .. }
-            | Command::Completions { .. } => unreachable!("done without a mailbox"),
+            | Command::Completions { .. }
+            | Command::Mcp { .. } => unreachable!("done without a mailbox"),
         }
     }
 
