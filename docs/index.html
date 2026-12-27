@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CLI for Gmail</title>
+<meta name="description" content="A free, open source program to use Gmail from the terminal.">
+<link rel="stylesheet" href="style.css">
+
+<h1>CLI for Gmail</h1>
+<p>A free, open source program to use Gmail from the terminal. It has a full-screen inbox, and
+commands that you can use in scripts.</p>
+<pre>gmail login
+gmail                       # the full-screen inbox
+gmail search from:ana has:attachment
+gmail send --to ana@example.com --subject "Hello"</pre>
+<p><a href="https://github.com/alexcolls/gmail-cli#install">Install it</a> on Linux, macOS or Windows.</p>
+
+<h2>What it does with your Google account</h2>
+<p>You sign in on Google's own page, and the program never sees your Google password. It asks for two
+permissions:</p>
+<ul>
+<li><strong>Read, compose and send emails</strong>, to show your messages, send the ones you write, and
+archive, label or trash the ones you choose.</li>
+<li><strong>See and change your email settings and filters</strong>, to manage your filters, vacation
+reply and signature when you ask it to.</li>
+</ul>
+<p>If you choose to allow permanent deletion, it asks for full access to your mailbox, because Google
+does not let programs delete for good without it.</p>
+<p>Your mail goes straight between your computer and Google. Nobody else gets it, the author of this
+program included. The <a href="privacy.html">privacy policy</a> has the details.</p>
+
+<footer><a href="https://github.com/alexcolls/gmail-cli">Source code</a> ·
+<a href="privacy.html">Privacy policy</a><br>
+An unofficial project, not affiliated with or endorsed by Google. Gmail is a trademark of Google LLC.</footer>
+</html>

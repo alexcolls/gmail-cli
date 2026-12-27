@@ -1,0 +1,60 @@
+[package]
+name = "gmail-cli"
+version = "1.0.0-rc.1"
+edition = "2024"
+rust-version = "1.98"
+description = "Unofficial command line and full-screen inbox for Gmail"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/alexcolls/gmail-cli"
+homepage = "https://github.com/alexcolls/gmail-cli"
+keywords = ["gmail", "email", "cli", "tui", "imap"]
+categories = ["command-line-utilities", "email"]
+include = ["/src", "/tests", "/README.md", "/CHANGELOG.md", "/LICENSE"]
+
+[[bin]]
+name = "gmail"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+async-imap = { version = "0.12", default-features = false, features = ["runtime-tokio"] }
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", features = ["derive", "env"] }
+clap_complete = "4"
+getrandom = "0.4"
+html2text = { version = "0.17", default-features = false }
+keyring = "4"
+lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "rustls", "ring", "webpki-roots"] }
+mail-builder = { version = "2", default-features = false }
+mail-parser = "1"
+ratatui = "0.30"
+rpassword = "7.5"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1", features = ["io-util", "net", "rt", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+unicode-width = "0.2"
+ureq = { version = "3", default-features = false, features = ["gzip", "json", "rustls-no-provider", "rustls-webpki-roots"] }
+url = "2"
+webbrowser = "1"
+webpki-roots = "1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Nobody steps through these, and builds are faster without it.
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+# "fat" is only slightly smaller, and takes several times as long
+lto = "thin"
+codegen-units = 1
+strip = true

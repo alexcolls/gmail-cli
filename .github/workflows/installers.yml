@@ -1,0 +1,34 @@
+# Runs after each release: installs it as a user would.
+name: Installers
+
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ fromJson(inputs.plan).announcement_tag }}
+      FILES: https://github.com/${{ github.repository }}/releases/download/${{ fromJson(inputs.plan).announcement_tag }}
+    steps:
+      - if: runner.os != 'Windows'
+        run: |
+          curl --proto '=https' --tlsv1.2 -LsSf "$FILES/gmail-cli-installer.sh" | sh
+          test "$("$HOME/.cargo/bin/gmail" --version)" = "gmail ${TAG#v}"
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          irm "$env:FILES/gmail-cli-installer.ps1" | iex
+          $found = & "$HOME\.cargo\bin\gmail.exe" --version
+          if ($found -ne "gmail $($env:TAG.TrimStart('v'))") { throw "installed $found" }

@@ -1,0 +1,14 @@
+# Google does not allow these in public code, so they come from the secrets of the repository. Builds
+# without them ask people to create their own Google app instead. Agents need an app of their own.
+- name: Add the shared Google clients
+  shell: bash
+  env:
+    CLIENT_ID: ${{ secrets.GMAIL_CLI_CLIENT_ID }}
+    CLIENT_SECRET: ${{ secrets.GMAIL_CLI_CLIENT_SECRET }}
+    AGENT_CLIENT_ID: ${{ secrets.GMAIL_CLI_AGENT_CLIENT_ID }}
+    AGENT_CLIENT_SECRET: ${{ secrets.GMAIL_CLI_AGENT_CLIENT_SECRET }}
+  run: |
+    echo "GMAIL_CLI_CLIENT_ID=$CLIENT_ID" >> "$GITHUB_ENV"
+    echo "GMAIL_CLI_CLIENT_SECRET=$CLIENT_SECRET" >> "$GITHUB_ENV"
+    echo "GMAIL_CLI_AGENT_CLIENT_ID=$AGENT_CLIENT_ID" >> "$GITHUB_ENV"
+    echo "GMAIL_CLI_AGENT_CLIENT_SECRET=$AGENT_CLIENT_SECRET" >> "$GITHUB_ENV"

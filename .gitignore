@@ -1,55 +1,15 @@
-# Python
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
-MANIFEST
+/target
 
-# Virtual Environment
-.venv/
-venv/
-ENV/
-env/
-
-# IDEs
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-
-# Environment variables
+# Secrets, also those that the Python version kept here
 .env
-
-# Project specific
-logs/
-*.log
 credentials/
+logs/
 token.json
 token.pickle
+client_secret*.json
 
-# Testing
-.pytest_cache/
-.coverage
-htmlcov/
-*.cover
-
-# OS
+# Editors and systems
+.idea/
+.vscode/
+*.swp
 .DS_Store
-Thumbs.db
