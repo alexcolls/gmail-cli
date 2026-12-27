@@ -588,15 +588,19 @@ impl User {
         serde_json::from_str(&self.ok(&[args, &["--json"]].concat())).unwrap()
     }
 
-    /// Signs in as with a browser on another computer: opens the link, and pastes the address it
-    /// ends at.
+    /// Signs in with a personal app.
     fn login(&self, code: &str) -> Output {
         let file = self.dir.join("client_secret_1.json");
         let client = json!({ "installed": { "client_id": "id", "client_secret": "secret" } });
         std::fs::write(&file, client.to_string()).unwrap();
-        let file = file.to_str().unwrap();
+        self.login_with(&["--client-file", file.to_str().unwrap()], code)
+    }
+
+    /// Signs in as with a browser on another computer: opens the link, and pastes the address it
+    /// ends at.
+    fn login_with(&self, args: &[&str], code: &str) -> Output {
         let mut child = self
-            .command(&["login", "--client-file", file, "--no-browser"])
+            .command(&[&["login", "--no-browser"], args].concat())
             .spawn()
             .unwrap();
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
@@ -653,6 +657,23 @@ fn signs_in_and_out() {
     assert!(user.fails(&["inbox"]).contains("gmail login"));
     let left = std::fs::read_dir(user.dir.join("config/secrets")).unwrap();
     assert_eq!(left.count(), 0);
+}
+
+/// The app of a release comes from the environment of the build, and here it is the one that the
+/// server expects. Without it, the program must say what else to do.
+#[test]
+fn signs_in_with_the_app_of_the_build() {
+    let user = User::new();
+    let args = ["--method", "google"];
+    if option_env!("GMAIL_CLI_CLIENT_ID") == Some("id") {
+        let out = user.login_with(&args, "4/good");
+        assert!(out.status.success(), "{}", errors(&out));
+        assert_eq!(user.json(&["accounts"])[0]["method"], "google");
+        assert_eq!(user.json(&["inbox"])[0]["id"], "1a");
+    } else if option_env!("GMAIL_CLI_CLIENT_ID").is_none() {
+        let error = user.fails(&[&["login"], &args[..]].concat());
+        assert!(error.contains("--method personal"), "{error}");
+    }
 }
 
 #[test]
