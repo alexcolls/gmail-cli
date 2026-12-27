@@ -58,3 +58,7 @@ debug = false
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# What dist builds the programs of a release with.
+[profile.dist]
+inherits = "release"
