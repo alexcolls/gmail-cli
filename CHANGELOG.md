@@ -5,6 +5,36 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Rewritten in Rust, as one program called `gmail`. Nothing carries over from 0.1.0: sign in again with
+`gmail login`, and delete the old `.env` file and `credentials/` folder.
+
+### Added
+- Three ways to sign in: with Google, with your own Google app, or with an app password
+- Commands for everything, with `--json` for scripts, in place of the numbered menu
+- A full-screen inbox: run `gmail` alone
+- Read whole messages and conversations, and download attachments
+- Reply, reply to all, forward, and drafts, written in your own editor
+- Restore, spam, stars, and permanent deletion if you allow it
+- Changes to many messages at once, by search
+- Filters, vacation reply and signature
+- Installers for Linux, macOS and Windows, and packages on Homebrew and crates.io
+
+### Changed
+- Sign-ins are kept in the system keyring instead of plain files
+- Statistics are exact counts instead of estimates
+
+### Fixed
+- Message lists show the IDs that the other commands ask for
+- A missing attachment stops the message instead of being left out
+- Signing out also ends the access at Google
+
+### Removed
+- Automatic creation of Gmail accounts, which went against Google's rules and saved passwords as
+  plain text
+- The Python version
+
 ## [0.1.0] - 2025-10-06
 
 ### Added
@@ -58,4 +88,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - flake8 ^7.3.0
 - mypy ^1.18.2
 
-[0.1.0]: https://github.com/yourusername/gmail-cli/releases/tag/v0.1.0
+[Unreleased]: https://github.com/alexcolls/gmail-cli/compare/b59e568...main
+[0.1.0]: https://github.com/alexcolls/gmail-cli/tree/b59e568
