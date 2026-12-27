@@ -678,34 +678,78 @@ fn whose(agent: &ureq::Agent, token: &str, no_browser: bool) -> Result<String> {
 
 fn with_app_password(store: &Store, options: &Options) -> Result<Account> {
     let is_terminal = stdin().is_terminal();
-    let email = ask("Gmail address: ")?;
-    let person = mail::people(&email)?;
-    let [person] = person.as_slice() else {
-        bail!("type one email address");
+    let email = loop {
+        match one_address(&ask("Gmail address: ")?) {
+            Ok(email) => break email,
+            Err(e) if is_terminal => say(YELLOW, &format!("{e:#}")),
+            Err(e) => return Err(e),
+        }
     };
     if is_terminal {
         println!(
             "\nCreate an app password for gmail-cli. Google asks for 2-step verification first."
         );
         open(APP_PASSWORDS_PAGE, options.no_browser || is_remote());
+        println!("Copy it, and paste it here. {PASTE}\n");
     }
-    let password = if is_terminal {
-        rpassword::prompt_password("App password (16 letters, not shown): ")?
-    } else {
-        ask("App password: ")?
-    };
-    // Google shows it in groups of four.
-    let password: String = password.chars().filter(|c| !c.is_whitespace()).collect();
+    loop {
+        let typed = if is_terminal {
+            ask_secret("App password: ")?
+        } else {
+            ask("App password: ")?
+        };
+        let checked = app_password(&typed)
+            .and_then(|password| Imap::connect(&email, &password).map(|_| password));
+        match checked {
+            Ok(password) => {
+                return store.add(&email, Method::AppPassword, &Secret::AppPassword(password));
+            }
+            Err(e) if is_terminal => say(
+                YELLOW,
+                &format!("{e:#}\nTry again, or press Ctrl+C to stop.\n"),
+            ),
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+const PASTE: &str = if cfg!(target_os = "macos") {
+    "Command+V pastes."
+} else {
+    "In most terminals, Ctrl+Shift+V or the right mouse button pastes, and Ctrl+V does not."
+};
+
+/// Asks for something that must not be shown, with a star for each character so that it is clear
+/// that something arrived.
+fn ask_secret(question: &str) -> Result<String> {
+    eprint!("{question}");
+    std::io::stderr().flush()?;
+    let stars = rpassword::ConfigBuilder::new()
+        .password_feedback_mask('*')
+        .build();
+    rpassword::read_password_with_config(stars).context("cannot read the password")
+}
+
+fn one_address(text: &str) -> Result<String> {
+    match mail::people(text)?.as_slice() {
+        [person] => Ok(person.email.clone()),
+        _ => bail!("type one email address"),
+    }
+}
+
+/// An app password as Gmail takes it. Google shows it in groups of four.
+fn app_password(typed: &str) -> Result<String> {
+    let password: String = typed
+        .chars()
+        .filter(|c| !c.is_whitespace() && !c.is_control())
+        .collect();
+    ensure!(!password.is_empty(), "nothing was pasted. {PASTE}");
     ensure!(
         password.len() == 16 && password.chars().all(|c| c.is_ascii_alphanumeric()),
-        "an app password has 16 letters. Your normal password does not work here"
+        "an app password has 16 letters, and this has {}. Your normal password does not work here",
+        password.chars().count()
     );
-    Imap::connect(&person.email, &password)?;
-    store.add(
-        &person.email,
-        Method::AppPassword,
-        &Secret::AppPassword(password),
-    )
+    Ok(password)
 }
 
 /// Ends the access of an account, here and at Google.
@@ -812,6 +856,26 @@ mod tests {
         let failure = Failure::from_reply(400, reply);
         assert_eq!(failure.reason, "invalid_grant");
         assert_eq!(failure.to_string(), "Google says: Expired");
+    }
+
+    #[test]
+    fn app_passwords_are_taken_as_google_shows_them() {
+        let good = "abcdefghijklmnop";
+        for typed in [
+            good,
+            "abcd efgh ijkl mnop",
+            "abcd\u{a0}efgh\u{a0}ijkl\u{a0}mnop\r",
+        ] {
+            assert_eq!(app_password(typed).unwrap(), good);
+        }
+        // What Ctrl+V sends in a terminal.
+        assert!(
+            app_password("\u{16}")
+                .unwrap_err()
+                .to_string()
+                .contains("nothing was pasted")
+        );
+        assert!(app_password("my password").is_err());
     }
 
     #[test]

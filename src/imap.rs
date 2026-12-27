@@ -622,7 +622,8 @@ async fn sign_in(email: &str, password: &str) -> Result<Connection> {
         async_imap::error::Error::No(why) => anyhow!(
             "Gmail did not accept the app password for {email}. Check both, or create a new one: \
              https://myaccount.google.com/apppasswords ({})",
-            clean_line(&why)
+            // Only the words of the server, out of `code: None, info: Some("...")`.
+            clean_line(why.split('"').nth(1).unwrap_or(&why))
         ),
         e => anyhow::Error::from(e).context("cannot sign in to Gmail"),
     })
