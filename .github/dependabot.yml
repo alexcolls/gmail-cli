@@ -12,6 +12,9 @@ updates:
         update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
+    # dist writes this file and rejects hand edits; upgrading dist updates it.
+    exclude-paths:
+      - .github/workflows/release.yml
     schedule:
       interval: weekly
     cooldown:
